@@ -1,1 +1,64 @@
 # herdr-projects-mod
+
+A "Projects" panel for the [Herdr](https://herdr.dev) desktop app on Windows. Each project
+opens in its own Herdr window, with its own spaces, tabs, terminals, agents and layout.
+
+**This is not a security boundary.** All projects run as the same Windows user and can read
+the same files. It keeps work apart; it does not protect one project from another.
+
+## Install
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+It needs no admin rights. The first run copies your Herdr app home to
+`~\.herdr-projects\backup`. Run it again to update.
+
+## Use
+
+Press `Ctrl+Shift+P` and type "Projects".
+
+- **Click a project** to open its window, or to focus it if it is already open.
+- **New project** asks for a name and a folder. Names use letters, digits, `-` and `_`.
+- **Remove** takes a project off the list. It never deletes your folder, and running
+  terminals keep running. Create a project with the same name to get back to them.
+
+In the list, use the arrow keys and `Enter` to open a project, and `N` for a new one.
+
+For a shortcut, add this to `global` in `~\.config\herdr-app\keys.json`. Once you edit that
+file, Herdr no longer adds new default shortcuts to it.
+
+```json
+"ctrl-shift-j": "mod.open:projects"
+```
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `~\.herdr-projects\projects.json` | The project list, read by every window |
+| `~\.herdr-projects\mod`, `launcher` | The installed mod and scripts |
+| `~\.herdr-app-<name>` | A project's app home (settings, layout, window) |
+| `%LOCALAPPDATA%\herdr-core\<name>` | A project's herdr-core session |
+
+## Good to know
+
+- A new project copies your settings and keys once. Later changes stay in the window where
+  you make them.
+- Open projects from the panel. If a project's core was started another way, `herdr-app`
+  commands inside its terminals control the normal window instead of the project's.
+- To end everything a project runs, close its window, then:
+
+  ```powershell
+  $env:HC_SESSION = 'my-project'; hc server stop; Remove-Item Env:HC_SESSION
+  ```
+
+## Uninstall
+
+```powershell
+powershell -ExecutionPolicy Bypass -File uninstall.ps1
+```
+
+This removes the panel and scripts. Your folders, the project list, the backup, and each
+project's app home and session stay.
