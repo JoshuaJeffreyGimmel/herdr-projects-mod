@@ -1,6 +1,7 @@
 // Projects: each one opens in its own Herdr window, with its own herdr-core session and
-// app home. The list, the state checks and the launching live in PowerShell scripts
-// (~/.herdr-projects/launcher), because exec() cannot set environment variables.
+// app home. The list, the state checks and the launching live in scripts
+// (~/.herdr-projects/launcher: PowerShell on Windows, bash on Linux), because exec()
+// cannot set environment variables.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -15,15 +16,22 @@ const STATES = {
   stopped: { label: "stopped", color: "dim" },
 };
 
-/** Runs one action of projects.ps1. Values are separate arguments, never a command string. */
+const isWindows = () => !home().startsWith("/");
+
+/** Runs one action of the projects script. Values are separate arguments, never a command string. */
 async function projects(action, args = {}) {
-  const script = `${home()}\\.herdr-projects\\launcher\\projects.ps1`;
-  const r = await exec("powershell.exe", [
-    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Action", action,
-    ...Object.entries(args).flatMap(([key, value]) => [`-${key}`, value]),
-  ], { timeout: 60000 });
+  const script = isWindows() ? "projects.ps1" : "projects.sh";
+  const r = isWindows()
+    ? await exec("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-File", `${home()}\\.herdr-projects\\launcher\\${script}`, "-Action", action,
+      ...Object.entries(args).flatMap(([key, value]) => [`-${key}`, value]),
+    ], { timeout: 60000 })
+    // projects.sh takes the name and then the folder, by position.
+    : await exec("bash", [`${home()}/.herdr-projects/launcher/${script}`, action, ...Object.values(args)],
+      { timeout: 60000 });
   let answer;
-  try { answer = JSON.parse(r.stdout); } catch { throw new Error(r.stderr.trim() || `projects.ps1 ended with code ${r.code}`); }
+  try { answer = JSON.parse(r.stdout); } catch { throw new Error(r.stderr.trim() || `${script} ended with code ${r.code}`); }
   if (answer.error) throw new Error(answer.error);
   return answer;
 }
@@ -46,7 +54,7 @@ export default class Projects extends View {
     this.handle = cx.focus_handle();
 
     this.name = InputState.new({ placeholder: "my-project" });
-    this.folder = InputState.new({ placeholder: "C:\\path\\to\\folder" });
+    this.folder = InputState.new({ placeholder: isWindows() ? "C:\\path\\to\\folder" : "/path/to/folder" });
     for (const input of [this.name, this.folder]) {
       input.on("change", (_e, cx) => { this.error = null; cx.notify(); });
       input.on("submit", (_e, cx) => this.create(cx));
@@ -108,6 +116,7 @@ export default class Projects extends View {
   }
 
   isCurrent(project) {
+    if (!isWindows()) return appHome().replace(/\/+$/, "") === `${home()}/.herdr-app-${project.name}`;
     return appHome().replace(/\//g, "\\").toLowerCase() === `${home()}\\.herdr-app-${project.name}`.replace(/\//g, "\\").toLowerCase();
   }
 

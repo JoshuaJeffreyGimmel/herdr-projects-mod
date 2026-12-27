@@ -1,17 +1,21 @@
 # herdr-projects-mod
 
-A "Projects" panel for the [Herdr](https://herdr.dev) desktop app on Windows. Each project
-opens in its own Herdr window, with its own spaces, tabs, terminals, agents and layout.
+A "Projects" panel for the [Herdr](https://herdr.dev) desktop app on Windows and Linux. Each
+project opens in its own Herdr window, with its own spaces, tabs, terminals, agents and layout.
 
-**This is not a security boundary.** All projects run as the same Windows user and can read
+**This is not a security boundary.** All projects run as the same user and can read
 the same files. It keeps work apart; it does not protect one project from another.
 
 ![The Projects panel](preview.png)
 
 ## Install
 
-You need Windows and the [Herdr desktop app](https://herdr.dev), installed in its default
-folder and started at least once. Tested with Herdr app 0.1.21 and herdr-core 0.1.23.
+You need the [Herdr desktop app](https://herdr.dev), installed in its default folder and
+started at least once. macOS is not supported yet.
+
+### Windows
+
+Tested with Herdr app 0.1.21 and herdr-core 0.1.23.
 
 1. Download the source code ZIP from the
    [latest release](https://github.com/JoshuaJeffreyGimmel/herdr-projects-mod/releases/latest)
@@ -25,6 +29,20 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 It needs no admin rights. The first run copies your Herdr app home to
 `~\.herdr-projects\backup`. To update, do the same with a newer release.
 
+### Linux
+
+Tested on Fedora 44 (KDE, Wayland) with herdr-core 0.1.23. You also need `jq`, `python3`,
+`flock` and `setsid`. Run:
+
+```bash
+git clone https://github.com/JoshuaJeffreyGimmel/herdr-projects-mod
+cd herdr-projects-mod
+bash install.sh
+```
+
+It needs no root. The first run copies your Herdr app home to `~/.herdr-projects/backup`. To
+update, run `git pull`, then `bash install.sh`.
+
 ## Use
 
 Press `Ctrl+Shift+P` and type "Projects".
@@ -36,7 +54,7 @@ Press `Ctrl+Shift+P` and type "Projects".
 
 In the list, use the arrow keys and `Enter` to open a project, and `N` for a new one.
 
-For a shortcut, add this to `global` in `~\.config\herdr-app\keys.json`. Once you edit that
+For a shortcut, add this to `global` in `~/.config/herdr-app/keys.json`. Once you edit that
 file, Herdr no longer adds new default shortcuts to it.
 
 ```json
@@ -45,7 +63,10 @@ file, Herdr no longer adds new default shortcuts to it.
 
 ## Where things are
 
-| Path | What |
+On Linux, `~` paths are the same, and a project's herdr-core session is in
+`~/.local/state/herdr-core/<name>`.
+
+| Windows path | What |
 |---|---|
 | `~\.herdr-projects\projects.json` | The project list, read by every window |
 | `~\.herdr-projects\mod`, `launcher` | The installed mod and scripts |
@@ -64,11 +85,15 @@ file, Herdr no longer adds new default shortcuts to it.
   $env:HC_SESSION = 'my-project'; hc server stop; Remove-Item Env:HC_SESSION
   ```
 
+  On Linux: `HC_SESSION=my-project hc server stop`
+
 ## Uninstall
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File uninstall.ps1
 ```
+
+On Linux: `bash uninstall.sh`
 
 This removes the panel and scripts. Your folders, the project list, the backup, and each
 project's app home and session stay.
