@@ -8,9 +8,10 @@ Prints one JSON line on success; on failure prints {"error": "..."} and exits 1.
   projects.ps1 -Action remove -Name my-project
   projects.ps1 -Action remote-list -Target me@other
   projects.ps1 -Action add-remote  -Target me@other -Project my-project
+  projects.ps1 -Action setup-access -Target me@other
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('list', 'add', 'open', 'remove', 'remote-list', 'add-remote')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('list', 'add', 'open', 'remove', 'remote-list', 'add-remote', 'setup-access')][string]$Action,
     [string]$Name,
     [string]$Folder,
     # Another computer (user@host) and a project of its list.
@@ -155,6 +156,16 @@ try {
             } else { @{ Folder = $entry.folder } }
             $result = & (Join-Path $PSScriptRoot 'open-project.ps1') -Session $entry.name @where
             Write-JsonLine ($result | ConvertFrom-Json)
+        }
+        'setup-access' {
+            Assert-Target $Target
+            $argv = ConvertTo-Json -Compress @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                '-File', (Join-Path $PSScriptRoot 'setup-access.ps1'), '-Target', $Target)
+            $ErrorActionPreference = 'Continue'
+            # why the replace: PowerShell 5.1 drops the quotes of an argument otherwise.
+            $output = & $app do space.new --name ssh-access --argv $argv.Replace('"', '\"') 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { throw "Could not open a terminal: $output" }
+            Write-JsonLine @{ started = $true }
         }
         'remote-list' {
             $rows = @(Get-RemoteProjects $Target | ForEach-Object { @{ name = $_.name; folder = $_.folder } })

@@ -78,23 +78,28 @@ Nothing is copied or synced.
 
 The computer that **holds** the project needs:
 
-- Linux or macOS, with an SSH server.
+- An SSH server. On Windows that is the optional feature "OpenSSH Server".
 - The Herdr app and this panel installed, with the project on its list.
 
-The computer you **work from** can be Windows, Linux or macOS. It needs to log in to the other
-one with an SSH key, without a password prompt. Connect once in a terminal first, so that SSH
-knows the host:
+The computer you **work from** needs this panel too. Either one can be Windows, Linux or macOS.
 
-```bash
-ssh user@host
-```
+Choose **From another computer** in the panel, type `user@host` (or a `Host` name from your
+SSH config), and click **Show projects**. Then click a project. It is added to your list and
+opens in its own window. If you already have a project of that name, it gets a number, such
+as `my-project-2`.
 
-Then choose **From another computer** in the panel, type `user@host` (or a `Host` name from
-your SSH config), and click a project. It is added to your list and opens in its own window.
-If you already have a project of that name, it gets a number, such as `my-project-2`.
+The first time, the other computer will not accept this one yet. Click **Set up access**: a
+terminal opens, and SSH asks for the other computer's password (on Windows, the account
+password, not the PIN). It then copies an SSH key over, creating one without a passphrase if
+you have none. **Afterwards, this computer can run commands on the other one without a
+password.** To undo that, delete the key's line, which ends in `herdr-projects@<computer>`,
+from `~/.ssh/authorized_keys` there, or on Windows with an administrator account from
+`C:\ProgramData\ssh\administrators_authorized_keys`.
 
-Tested from Windows 11 to Fedora 44. The scripts for working from Linux and macOS were tested
-with stand-ins for SSH and the app window, not between two real computers.
+A Windows computer must be signed in for a stopped project to start.
+
+Tested between Windows 11 and Fedora 44, in both directions. Working from macOS was tested only
+with stand-ins for SSH and the app window.
 
 What to expect:
 
@@ -104,8 +109,8 @@ What to expect:
 - If the project stops over there while you are connected, for example at a restart, the
   connection starts it again. `herdr-app` commands in its new terminals then control that
   computer's normal window.
-- A project started from another computer has the environment of an SSH login, so its
-  terminals may not be able to open programs on that computer's desktop.
+- On Linux and macOS, a project started from another computer has the environment of an SSH
+  login, so its terminals may not be able to open programs on that computer's desktop.
 
 ## Where things are
 

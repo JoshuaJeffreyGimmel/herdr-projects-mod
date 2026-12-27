@@ -170,6 +170,15 @@ export default class Projects extends View {
     });
   }
 
+  /** Opens a terminal where ssh asks for the other computer's password once. */
+  setUpAccess(cx) {
+    const target = this.computer.value().trim();
+    this.work("Opening a terminalâ€¦", cx, async () => {
+      await projects("setup-access", { Target: target });
+      this.closePanel();
+    });
+  }
+
   addRemote(project, cx) {
     const { target } = this.found;
     this.work(`Opening ${project.name} on ${target}â€¦`, cx, async (cx) => {
@@ -292,11 +301,15 @@ export default class Projects extends View {
   remoteView(t) {
     const found = this.found;
     return v_flex().gap(7)
-      .child(div().text_size(11.5).text_color(t.dim).child("Computer (Linux or macOS, with your ssh key)"))
+      .child(div().text_size(11.5).text_color(t.dim).child("Computer (user@host)"))
       .child(h_flex().gap(8).items_center()
         .child(Input.new(this.computer).flex_1().h(36).px(10).rounded(9).border_1().border_color(t.input)
           .bg(t.background).text_size(12.8).text_color(t.foreground))
         .child(this.button(t, "projects-look", "Show projects", true, (cx) => this.lookUp(cx))))
+      // ssh refused the key, or does not know the computer yet: a password fixes both.
+      .when(/Permission denied \(|Host key verification failed/.test(this.error ?? ""), (el) => el.child(v_flex().gap(8).pt(6)
+        .child(div().text_color(t.muted).child("That computer does not accept this one yet. Set up access once, with its password."))
+        .child(h_flex().child(this.button(t, "projects-access", "Set up access", true, (cx) => this.setUpAccess(cx))))))
       .when(found?.projects.length === 0, (el) => el.child(div().py(10).text_color(t.muted)
         .child("That computer has no projects yet.")))
       .when(Boolean(found?.projects.length), (el) => el.child(v_flex().id("projects-found").max_h(300).overflow_y_scrollbar().gap(2)

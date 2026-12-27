@@ -8,6 +8,7 @@
 #   projects.sh remove my-project
 #   projects.sh remote-list me@other
 #   projects.sh add-remote  me@other my-project
+#   projects.sh setup-access me@other
 
 action=${1:-}
 name=${2:-}
@@ -161,7 +162,7 @@ valid_name() {
 }
 
 case $action in
-    list | add | open | remove | remote-list | add-remote) ;;
+    list | add | open | remove | remote-list | add-remote | setup-access) ;;
     *) fail "Unknown action: $action" ;;
 esac
 case $action in add | open | remove) needs_name=1 ;; *) needs_name= ;; esac
@@ -201,6 +202,12 @@ case $action in
             exec bash "$here/open-project.sh" "$name" "$HOME" "$target" "$(jq -r '.remote.project' <<<"$entry")" "$folder"
         fi
         exec bash "$here/open-project.sh" "$name" "$folder"
+        ;;
+    setup-access)
+        valid_target "$name" || fail 'Give the computer as user@host, or as a Host name from your ssh config.'
+        argv=$(jq -cn --arg script "$here/setup-access.sh" --arg target "$name" '["bash", $script, $target]')
+        output=$("$app" do space.new --name ssh-access --argv "$argv" 2>&1) || fail "Could not open a terminal: $output"
+        echo '{"started":true}'
         ;;
     remote-list)
         target=$name
