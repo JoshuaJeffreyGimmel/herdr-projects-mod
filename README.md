@@ -112,6 +112,18 @@ What to expect:
 - On Linux and macOS, a project started from another computer has the environment of an SSH
   login, so its terminals may not be able to open programs on that computer's desktop.
 
+If it does not work:
+
+- **"Permission denied"** or **"Host key verification failed"**: click **Set up access**.
+- **"No project list there"**: create a project in the panel on the other computer.
+- **It asks to sign in on that computer**: sign in there, or open the project on it first.
+
+How it works: the panel runs `ssh` to read the other computer's project list and to start the
+project's session there, with the same environment the panel gives it locally. Then it adds
+the computer to the new window's session with `hc machine add <user@host> --session <project>`.
+On Windows, the session is started by a scheduled task, which is removed right away, so that
+it runs in the signed-in user's session and outlives the SSH connection.
+
 ## Where things are
 
 On Linux and macOS, `~` paths are the same, and a project's herdr-core session is in
@@ -149,6 +161,10 @@ On Linux and macOS: `bash uninstall.sh`
 
 This removes the panel and scripts. Your folders, the project list, the backup, and each
 project's app home and session stay.
+
+It also leaves the access you set up for other computers. Remove those projects in the panel
+first, to disconnect them, and delete the key lines as described under
+[Projects from another computer](#projects-from-another-computer).
 
 ## License
 
