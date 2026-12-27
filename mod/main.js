@@ -1,7 +1,8 @@
 // Projects: each one opens in its own Herdr window, with its own herdr-core session and
 // app home. The list, the state checks and the launching live in scripts
 // (~/.herdr-projects/launcher: PowerShell on Windows, bash on Linux and macOS), because exec()
-// cannot set environment variables.
+// cannot set environment variables. A project of another computer stays there: its window
+// here is connected to it over ssh (`hc machine add`).
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -46,7 +47,8 @@ export default class Projects extends View {
   init(_props, cx) {
     this.list = null;
     this.at = 0;
-    this.mode = "list"; // "list", "new" or "remove"
+    this.mode = "list"; // "list", "new", "remote" or "remove"
+    this.found = null; // Projects of another computer: { target, projects }.
     this.removing = null;
     this.busy = null;
     this.error = null;
@@ -60,6 +62,10 @@ export default class Projects extends View {
       input.on("submit", (_e, cx) => this.create(cx));
       input.on("focus", () => { this.focused = input; });
     }
+    this.computer = InputState.new({ placeholder: "user@host" });
+    // Projects already listed belong to the computer that was typed then.
+    this.computer.on("change", (_e, cx) => { this.error = null; this.found = null; cx.notify(); });
+    this.computer.on("submit", (_e, cx) => this.lookUp(cx));
 
     this.handle.focus();
     if (checking()) return;
@@ -96,6 +102,11 @@ export default class Projects extends View {
       this.folder.set_value("");
       // The field is on screen only after the next frame.
       cx.timer.after(50, () => this.name.focus());
+    } else if (mode === "remote") {
+      // The computer of an earlier remote project is the likely one.
+      this.computer.set_value(this.list?.find((p) => p.remote)?.remote.target ?? "");
+      this.found = null;
+      cx.timer.after(50, () => this.computer.focus());
     } else {
       this.handle.focus();
     }
@@ -144,6 +155,34 @@ export default class Projects extends View {
     });
   }
 
+  lookUp(cx) {
+    if (this.mode !== "remote") return;
+    const target = this.computer.value().trim();
+    if (!target) {
+      this.error = "Name the computer.";
+      cx.notify();
+      return;
+    }
+    this.work(`Asking ${target}â€¦`, cx, async () => {
+      this.found = null;
+      const answer = await projects("remote-list", { Target: target });
+      this.found = { target, projects: answer.projects };
+    });
+  }
+
+  addRemote(project, cx) {
+    const { target } = this.found;
+    this.work(`Opening ${project.name} on ${target}â€¦`, cx, async (cx) => {
+      const { name } = await projects("add-remote", { Target: target, Project: project.name });
+      // From here the project is on the list: a failed launch is shown over it.
+      this.mode = "list";
+      this.handle.focus();
+      this.load(cx);
+      await projects("open", { Name: name });
+      this.closePanel();
+    });
+  }
+
   create(cx) {
     if (this.mode !== "new") return;
     const name = this.name.value().trim();
@@ -188,6 +227,7 @@ export default class Projects extends View {
     } else if (this.mode === "list") {
       const count = this.list?.length ?? 0;
       if (e.key === "n") this.show("new", cx);
+      else if (e.key === "o") this.show("remote", cx);
       else if (!count) return;
       else if (e.key === "down") this.at = (this.at + 1) % count;
       else if (e.key === "up") this.at = (this.at + count - 1) % count;
@@ -211,16 +251,19 @@ export default class Projects extends View {
   row(t, project, index) {
     const state = STATES[project.state] ?? STATES.stopped;
     const current = this.isCurrent(project);
-    const status = current ? "this window"
+    // Of a project on another computer, only its window here is known.
+    const away = project.remote && project.state !== "open";
+    const status = current ? "this window" : away ? "not connected here"
       : project.state === "background" ? `${plural(project.terminals)} running` : state.label;
+    const where = project.remote ? `${project.remote.target}: ${project.folder}` : project.folder;
     return h_flex().id(`project-${project.name}`).px(10).py(7).flex_none().rounded(7).gap(10).items_center().cursor_pointer()
       .when(index === this.at, (el) => el.bg(t.hover))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.at = index; this.open(project, cx); })
-      .child(div().size(8).flex_none().rounded(4).bg(t[state.color]))
+      .child(div().size(8).flex_none().rounded(4).bg(t[away ? "dim" : state.color]))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().font_medium().child(project.name))
-        .child(div().truncate().text_size(11).text_color(t.dim).child(project.folder)))
+        .child(div().truncate().text_size(11).text_color(t.dim).child(where)))
       .child(div().flex_none().text_size(11).text_color(current ? t.accent : t.muted).child(status))
       .child(div().id(`remove-${project.name}`).flex_none().px(7).py(3).rounded(5).text_size(11).text_color(t.dim)
         .hover((s) => s.bg(t.selected).text_color(t.foreground))
@@ -241,7 +284,30 @@ export default class Projects extends View {
         .child("No projects yet. A project gets its own window, spaces, terminals and agents.")))
       .when(Boolean(list?.length), (el) => el.child(v_flex().id("projects-list").max_h(380).overflow_y_scrollbar().gap(2)
         .children(list.map((project, index) => this.row(t, project, index)))))
-      .child(h_flex().justify_end().child(this.button(t, "projects-new", "New project", true, (cx) => this.show("new", cx))));
+      .child(h_flex().gap(8).justify_end()
+        .child(this.button(t, "projects-from", "From another computer", false, (cx) => this.show("remote", cx)))
+        .child(this.button(t, "projects-new", "New project", true, (cx) => this.show("new", cx))));
+  }
+
+  remoteView(t) {
+    const found = this.found;
+    return v_flex().gap(7)
+      .child(div().text_size(11.5).text_color(t.dim).child("Computer (Linux or macOS, with your ssh key)"))
+      .child(h_flex().gap(8).items_center()
+        .child(Input.new(this.computer).flex_1().h(36).px(10).rounded(9).border_1().border_color(t.input)
+          .bg(t.background).text_size(12.8).text_color(t.foreground))
+        .child(this.button(t, "projects-look", "Show projects", true, (cx) => this.lookUp(cx))))
+      .when(found?.projects.length === 0, (el) => el.child(div().py(10).text_color(t.muted)
+        .child("That computer has no projects yet.")))
+      .when(Boolean(found?.projects.length), (el) => el.child(v_flex().id("projects-found").max_h(300).overflow_y_scrollbar().gap(2)
+        .children(found.projects.map((project) => h_flex().id(`found-${project.name}`).px(10).py(7).flex_none().rounded(7)
+          .cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.addRemote(project, cx))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().truncate().font_medium().child(project.name))
+            .child(div().truncate().text_size(11).text_color(t.dim).child(project.folder)))))))
+      .child(h_flex().pt(10).justify_end()
+        .child(this.button(t, "projects-back", "Cancel", false, (cx) => this.show("list", cx))));
   }
 
   newView(t) {
@@ -263,7 +329,9 @@ export default class Projects extends View {
   removeView(t) {
     const project = this.removing;
     return v_flex().gap(10)
-      .child(div().text_color(t.muted).child(`This takes ${project.name} off the list. Your folder stays as it is:`))
+      .child(div().text_color(t.muted).child(project.remote
+        ? `This takes ${project.name} off the list and disconnects it. On ${project.remote.target}, the project and its terminals stay as they are:`
+        : `This takes ${project.name} off the list. Your folder stays as it is:`))
       .child(div().text_size(12).child(project.folder))
       .when(project.terminals > 0, (el) => el.child(div().text_color(t.muted)
         .child(`Nothing is stopped: ${plural(project.terminals)} still running. To return, create a project with the same name.`)))
@@ -275,8 +343,10 @@ export default class Projects extends View {
   render() {
     const t = theme();
     this.at = Math.max(0, Math.min(this.at, (this.list?.length ?? 0) - 1));
-    const title = { list: "Projects", new: "New project", remove: `Remove ${this.removing?.name}?` }[this.mode];
-    const view = { list: () => this.listView(t), new: () => this.newView(t), remove: () => this.removeView(t) }[this.mode];
+    const title = { list: "Projects", new: "New project", remote: "From another computer",
+      remove: `Remove ${this.removing?.name}?` }[this.mode];
+    const view = { list: () => this.listView(t), new: () => this.newView(t), remote: () => this.remoteView(t),
+      remove: () => this.removeView(t) }[this.mode];
     return v_flex().id("projects").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .w_full().min_h(0).p(18).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().items_center()

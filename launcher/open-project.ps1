@@ -13,9 +13,15 @@ param(
     [string]$Session,
 
     # Where the window, and a new project's first space, start.
-    [string]$Folder = $env:USERPROFILE
+    [string]$Folder = $env:USERPROFILE,
+
+    # For a project of another computer: user@host there, its session name, and its folder.
+    [string]$Target,
+    [string]$Project,
+    [string]$RemoteFolder
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'remote.ps1')
 
 # The default session and home belong to the normal Herdr window.
 if ($Session -eq 'default') { throw "'default' is reserved for the normal Herdr window." }
@@ -35,9 +41,9 @@ $null = New-Item -ItemType Directory -Force -Path (Join-Path $appHome 'mods')
 # A new home starts with the user's own settings (including the telemetry choice).
 foreach ($file in 'settings.json', 'keys.json', 'programs.json') {
     $source = Join-Path $defaultHome $file
-    $target = Join-Path $appHome $file
-    if ((Test-Path -LiteralPath $source) -and -not (Test-Path -LiteralPath $target)) {
-        Copy-Item -LiteralPath $source -Destination $target
+    $copy = Join-Path $appHome $file
+    if ((Test-Path -LiteralPath $source) -and -not (Test-Path -LiteralPath $copy)) {
+        Copy-Item -LiteralPath $source -Destination $copy
     }
 }
 
@@ -67,6 +73,16 @@ try {
     $env:HC_SESSION = $Session
     $env:HERDR_APP_HOME = $appHome
 
+    # With a window already open there is nothing to set up over ssh, only a window to focus.
+    $remote = $null
+    if ($Target) {
+        $ErrorActionPreference = 'Continue'
+        & $exe status 2>&1 | Out-Null
+        $isOpen = $LASTEXITCODE -eq 0
+        $ErrorActionPreference = 'Stop'
+        if (-not $isOpen) { $remote = Start-RemoteProject $Target $Project }
+    }
+
     # A core started by the app does not pass HERDR_APP_HOME to its terminals, so
     # `herdr-app` there would control the default window. `hc server start` uses this
     # environment instead. On Windows, `hc server status` never starts a core.
@@ -79,18 +95,35 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Could not start the core for '$Session': $output" }
     }
 
+    # The added machine belongs to this session alone.
+    $machine = $null
+    if ($remote) {
+        $known = & $hc machine ls --json 2>$null | ConvertFrom-Json
+        $machine = @($known.machines) | Where-Object { $_.target -eq $Target -and $_.session -eq $Project } |
+            Select-Object -First 1 -ExpandProperty name
+        if (-not $machine) {
+            # Herdr refuses a name that is taken (this computer's own, too) or looks like an id.
+            foreach ($machine in $remote.label, "$($remote.label)-remote") {
+                $output = $null | & $hc machine add $Target --session $Project --name $machine --json 2>&1
+                if ($LASTEXITCODE -eq 0) { break }
+            }
+            if ($LASTEXITCODE -ne 0) { throw "Could not add ${Target}: $output" }
+        }
+    }
+
     # With a window already open on this home, the new process focuses it and exits.
     $process = Start-Process -FilePath $exe -WorkingDirectory $Folder -PassThru -ErrorAction Stop
 
     # A project without terminals gets a space in its folder.
     # why both checks: a window that just opened lists no spaces until its layout is read.
     $output = & $hc server status --json 2>$null
-    $empty = $LASTEXITCODE -eq 0 -and ($output | ConvertFrom-Json).live -eq 0
+    # A remote project's window needs no space of its own computer.
+    $empty = -not $Target -and $LASTEXITCODE -eq 0 -and ($output | ConvertFrom-Json).live -eq 0
     # why the pipes: herdr-app.exe is a GUI program, so PowerShell waits for it and sets
     # $LASTEXITCODE only when its output is piped.
     $ready = $false
     $problem = 'it did not answer in time'
-    $deadline = (Get-Date).AddSeconds(15)
+    $deadline = (Get-Date).AddSeconds($(if ($remote) { 30 } else { 15 }))
     while (-not $ready -and (Get-Date) -lt $deadline) {
         $output = & $exe ls 2>&1 | ForEach-Object { "$_" }
         $ready = $LASTEXITCODE -eq 0
@@ -98,6 +131,23 @@ try {
             # Refused until the new window has read its layout, so try again.
             $output = & $exe do space.new --name $Session --folder $Folder 2>&1 | ForEach-Object { "$_" }
             $ready = $LASTEXITCODE -eq 0
+        }
+        if ($ready -and $machine) {
+            # Show the project's first space, or make one when it has none yet. Its spaces
+            # arrive a moment after the window, once the connection is up.
+            $space = @(($output -join "`n" | ConvertFrom-Json).spaces) | Where-Object { $_.machine -eq $machine } |
+                Select-Object -First 1
+            if ($space) {
+                $output = & $exe do space.select --id $space.id 2>&1 | ForEach-Object { "$_" }
+                $ready = $LASTEXITCODE -eq 0
+            } elseif ($remote.hasSpaces) {
+                $ready = $false
+                $output = 'the spaces of the other computer did not arrive'
+            } else {
+                $output = & $exe do space.new --machine $machine --name $Project --folder $RemoteFolder 2>&1 |
+                    ForEach-Object { "$_" }
+                $ready = $LASTEXITCODE -eq 0
+            }
         }
         if (-not $ready) { $problem = "$output"; Start-Sleep -Milliseconds 250 }
     }

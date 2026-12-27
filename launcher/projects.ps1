@@ -6,13 +6,19 @@ Prints one JSON line on success; on failure prints {"error": "..."} and exits 1.
   projects.ps1 -Action add    -Name my-project -Folder C:\code\my-project
   projects.ps1 -Action open   -Name my-project
   projects.ps1 -Action remove -Name my-project
+  projects.ps1 -Action remote-list -Target me@other
+  projects.ps1 -Action add-remote  -Target me@other -Project my-project
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('list', 'add', 'open', 'remove')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('list', 'add', 'open', 'remove', 'remote-list', 'add-remote')][string]$Action,
     [string]$Name,
-    [string]$Folder
+    [string]$Folder,
+    # Another computer (user@host) and a project of its list.
+    [string]$Target,
+    [string]$Project
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'remote.ps1')
 
 $root = Join-Path $env:USERPROFILE '.herdr-projects'
 $listFile = Join-Path $root 'projects.json'
@@ -79,19 +85,52 @@ function Get-State([string]$name) {
     [pscustomobject]@{ state = $state; terminals = $live }
 }
 
+# The name a project from another computer gets here: its own, or with a number when that is
+# taken. The file in the app home lets a removed entry come back under the same name.
+function Get-FreeName([string]$target, [string]$project) {
+    $taken = @(Get-Projects) | ForEach-Object { $_.name }
+    foreach ($suffix in @('') + (2..9 | ForEach-Object { "-$_" })) {
+        $candidate = $project.Substring(0, [Math]::Min($project.Length, 40 - $suffix.Length)) + $suffix
+        if ($candidate -match '^(default|con|prn|aux|nul|com[0-9]|lpt[0-9])$' -or $taken -contains $candidate) { continue }
+        $appHome = Join-Path $env:USERPROFILE ".herdr-app-$candidate"
+        if (-not (Test-Path -LiteralPath $appHome)) { return $candidate }
+        $marker = Join-Path $appHome 'remote.json'
+        if (Test-Path -LiteralPath $marker) {
+            $owner = try { [IO.File]::ReadAllText($marker, $utf8) | ConvertFrom-Json } catch { $null }
+            if ($owner.target -eq $target -and $owner.project -eq $project) { return $candidate }
+        }
+    }
+    throw "Too many projects named '$project'."
+}
+
+# Ends this computer's connection of a removed remote project. The project over there and
+# its terminals keep running.
+function Disconnect-Remote($entry) {
+    $env:HC_SESSION = $entry.name
+    $ErrorActionPreference = 'Continue'
+    # Without a running core there is no connection to end.
+    $json = & $hc machine ls --json 2>$null
+    if ($LASTEXITCODE -ne 0) { return }
+    foreach ($machine in @(($json | ConvertFrom-Json).machines)) {
+        if ($machine.target -eq $entry.remote.target -and $machine.session -eq $entry.remote.project) {
+            $null = & $hc machine rm $machine.name 2>&1
+        }
+    }
+}
+
 try {
     foreach ($variable in 'HC_SOCKET', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE') {
         Remove-Item "Env:$variable" -ErrorAction SilentlyContinue
     }
-    if ($Action -ne 'list' -and $Name -notmatch '\A[A-Za-z0-9][A-Za-z0-9_-]{0,39}\z') {
+    if ($Action -in 'add', 'open', 'remove' -and $Name -notmatch '\A[A-Za-z0-9][A-Za-z0-9_-]{0,39}\z') {
         throw 'Use 1 to 40 letters, digits, - or _ for the name, starting with a letter or digit.'
     }
 
     switch ($Action) {
         'list' {
-            $rows = foreach ($project in @(Get-Projects)) {
-                $state = Get-State $project.name
-                [pscustomobject]@{ name = $project.name; folder = $project.folder; state = $state.state; terminals = $state.terminals }
+            $rows = foreach ($entry in @(Get-Projects)) {
+                $state = Get-State $entry.name
+                [pscustomobject]@{ name = $entry.name; folder = $entry.folder; state = $state.state; terminals = $state.terminals; remote = $entry.remote }
             }
             Write-JsonLine @{ projects = @($rows) }
         }
@@ -109,13 +148,41 @@ try {
             Write-JsonLine @{ name = $Name; folder = $full }
         }
         'open' {
-            $project = Get-Project $Name
-            $result = & (Join-Path $PSScriptRoot 'open-project.ps1') -Session $project.name -Folder $project.folder
+            $entry = Get-Project $Name
+            # A remote project's folder is on the other computer.
+            $where = if ($entry.remote) {
+                @{ Target = $entry.remote.target; Project = $entry.remote.project; RemoteFolder = $entry.folder }
+            } else { @{ Folder = $entry.folder } }
+            $result = & (Join-Path $PSScriptRoot 'open-project.ps1') -Session $entry.name @where
             Write-JsonLine ($result | ConvertFrom-Json)
+        }
+        'remote-list' {
+            $rows = @(Get-RemoteProjects $Target | ForEach-Object { @{ name = $_.name; folder = $_.folder } })
+            Write-JsonLine @{ projects = $rows }
+        }
+        'add-remote' {
+            $found = Get-RemoteProjects $Target | Where-Object { $_.name -eq $Project } | Select-Object -First 1
+            if (-not $found) { throw "No project named '$Project' on $Target." }
+            $added = Invoke-Locked {
+                $projects = @(Get-Projects)
+                $same = $projects | Where-Object { $_.remote.target -eq $Target -and $_.remote.project -eq $found.name } |
+                    Select-Object -First 1
+                if ($same) { return $same.name }
+                $free = Get-FreeName $Target $found.name
+                $appHome = Join-Path $env:USERPROFILE ".herdr-app-$free"
+                $null = New-Item -ItemType Directory -Force -Path $appHome
+                $remote = [pscustomobject]@{ target = $Target; project = $found.name }
+                [IO.File]::WriteAllText((Join-Path $appHome 'remote.json'), (ConvertTo-Json $remote -Compress), $utf8)
+                Save-Projects ($projects + [pscustomobject]@{ name = $free; folder = $found.folder; remote = $remote })
+                $free
+            }
+            Write-JsonLine @{ name = $added }
         }
         'remove' {
             # Only the list entry goes. The project folder, the app home and running
             # terminals all stay.
+            $entry = Get-Project $Name
+            if ($entry.remote) { Disconnect-Remote $entry }
             Invoke-Locked {
                 $null = Get-Project $Name
                 Save-Projects @(@(Get-Projects) | Where-Object { $_.name -ne $Name })

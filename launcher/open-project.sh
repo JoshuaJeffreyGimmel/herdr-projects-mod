@@ -6,9 +6,15 @@
 # it was started with.
 #
 #   bash open-project.sh my-project [folder]
+#
+# For a project of another computer, also: user@host there, its session name, its folder.
 
 session=${1:-}
 folder=${2:-$HOME}
+target=${3:-}
+project=${4:-}
+remote_folder=${5:-}
+. "$(cd "$(dirname "$0")" && pwd)/remote.sh"
 
 fail() {
     jq -cn --arg error "$1" '{error: $error}'
@@ -70,6 +76,30 @@ for variable in $(compgen -e); do
 done
 export HC_SESSION="$session" HERDR_APP_HOME="$app_home"
 
+# With a window already open there is nothing to set up over ssh, only a window to focus.
+# macOS has no timeout command.
+window_open() {
+    python3 - "$app" <<'PY' >/dev/null 2>&1
+import subprocess, sys
+sys.exit(subprocess.run([sys.argv[1], "status"], capture_output=True, timeout=10).returncode)
+PY
+}
+remote=
+has_spaces=
+label=
+if [ -n "$target" ] && ! window_open; then
+    [[ $project =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ && $project != default ]] || fail "Not a project name: $project"
+    remote=$(start_remote_project "$target" "$project") || fail "$remote"
+    has_spaces=${remote%% *}
+    label=${remote#* }
+    # The machine's name in Herdr: lower case, and short enough for a suffix within its 32.
+    label=$(printf '%s' "${label%%.*}" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -cs 'a-z0-9_-' '-')
+    label=${label:0:24}
+    label=${label#-}
+    label=${label%-}
+    label=${label:-remote}
+fi
+
 # A core started by the app does not pass HERDR_APP_HOME to its terminals, so
 # `herdr-app` there would control the default window. `hc server start` uses this
 # environment instead. It must come first: here `hc server status` starts a stopped
@@ -78,6 +108,23 @@ export HC_SESSION="$session" HERDR_APP_HOME="$app_home"
 core_started=true
 if [ -S "$(session_socket "$session")" ]; then core_started=false; fi
 output=$("$hc" server start --json 2>&1) || fail "Could not start the core for '$session': $output"
+
+# The added machine belongs to this session alone.
+machine=
+if [ -n "$remote" ]; then
+    machine=$("$hc" machine ls --json 2>/dev/null </dev/null |
+        jq -r --arg target "$target" --arg project "$project" \
+            'first(.machines[] | select(.target == $target and .session == $project)).name // ""')
+    if [ -z "$machine" ]; then
+        # Herdr refuses a name that is taken (this computer's own, too) or looks like an id.
+        for machine in "$label" "$label-remote"; do
+            added=yes
+            output=$("$hc" machine add "$target" --session "$project" --name "$machine" --json 2>&1 </dev/null) && break
+            added=
+        done
+        [ -n "$added" ] || fail "Could not add $target: $output"
+    fi
+fi
 
 # With a window already open on this home, the new process focuses it and exits.
 # why setsid: the window must outlive this script and whatever ran it.
@@ -99,12 +146,27 @@ live=$("$hc" server status --json 2>/dev/null | jq -r '.live')
 ready=0
 problem='it did not answer in time'
 deadline=$((SECONDS + 15))
+[ -z "$machine" ] || deadline=$((SECONDS + 30))
 while [ "$ready" = 0 ] && [ "$SECONDS" -lt "$deadline" ]; do
     if output=$("$app" ls 2>&1); then
         ready=1
-        if [ "$live" = 0 ] && [ "$(jq '.spaces | length' <<<"$output")" = 0 ]; then
+        # A remote project's window needs no space of its own computer.
+        if [ -z "$target" ] && [ "$live" = 0 ] && [ "$(jq '.spaces | length' <<<"$output")" = 0 ]; then
             # Refused until the new window has read its layout, so try again.
             output=$("$app" do space.new --name "$session" --folder "$folder" 2>&1) || ready=0
+        fi
+    fi
+    if [ "$ready" = 1 ] && [ -n "$machine" ]; then
+        # Show the project's first space, or make one when it has none yet. Its spaces
+        # arrive a moment after the window, once the connection is up.
+        space=$(jq -r --arg machine "$machine" 'first(.spaces[] | select(.machine == $machine)).id // ""' <<<"$output")
+        if [ -n "$space" ]; then
+            output=$("$app" do space.select --id "$space" 2>&1) || ready=0
+        elif [ "$has_spaces" = yes ]; then
+            ready=0
+            output='the spaces of the other computer did not arrive'
+        else
+            output=$("$app" do space.new --machine "$machine" --name "$project" --folder "$remote_folder" 2>&1) || ready=0
         fi
     fi
     if [ "$ready" = 0 ]; then

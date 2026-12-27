@@ -60,7 +60,8 @@ Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS) and type "Projects".
 - **Remove** takes a project off the list. It never deletes your folder, and running
   terminals keep running. Create a project with the same name to get back to them.
 
-In the list, use the arrow keys and `Enter` to open a project, and `N` for a new one.
+In the list, use the arrow keys and `Enter` to open a project, `N` for a new one and `O` for
+one from another computer.
 
 For a shortcut, add this to `global` in `~/.config/herdr-app/keys.json`. Once you edit that
 file, Herdr no longer adds new default shortcuts to it.
@@ -68,6 +69,43 @@ file, Herdr no longer adds new default shortcuts to it.
 ```json
 "ctrl-shift-j": "mod.open:projects"
 ```
+
+## Projects from another computer
+
+A project on one computer can be opened in a window on another, using Herdr's
+[machines](https://herdr.dev) over SSH. Its files, terminals and agents stay where they are.
+Nothing is copied or synced.
+
+The computer that **holds** the project needs:
+
+- Linux or macOS, with an SSH server.
+- The Herdr app and this panel installed, with the project on its list.
+
+The computer you **work from** can be Windows, Linux or macOS. It needs to log in to the other
+one with an SSH key, without a password prompt. Connect once in a terminal first, so that SSH
+knows the host:
+
+```bash
+ssh user@host
+```
+
+Then choose **From another computer** in the panel, type `user@host` (or a `Host` name from
+your SSH config), and click a project. It is added to your list and opens in its own window.
+If you already have a project of that name, it gets a number, such as `my-project-2`.
+
+Tested from Windows 11 to Fedora 44. The scripts for working from Linux and macOS were tested
+with stand-ins for SSH and the app window, not between two real computers.
+
+What to expect:
+
+- The window shows the project's spaces. A terminal that has no tab there is not shown.
+- The connection stays while this computer's session runs, even with the window closed.
+  **Remove** ends it. The project and its terminals keep running on the other computer.
+- If the project stops over there while you are connected, for example at a restart, the
+  connection starts it again. `herdr-app` commands in its new terminals then control that
+  computer's normal window.
+- A project started from another computer has the environment of an SSH login, so its
+  terminals may not be able to open programs on that computer's desktop.
 
 ## Where things are
 
@@ -79,6 +117,7 @@ On Linux and macOS, `~` paths are the same, and a project's herdr-core session i
 | `~\.herdr-projects\projects.json` | The project list, read by every window |
 | `~\.herdr-projects\mod`, `launcher` | The installed mod and scripts |
 | `~\.herdr-app-<name>` | A project's app home (settings, layout, window) |
+| `~\.herdr-app-<name>\remote.json` | Which computer a remote project belongs to |
 | `%LOCALAPPDATA%\herdr-core\<name>` | A project's herdr-core session |
 
 ## Good to know

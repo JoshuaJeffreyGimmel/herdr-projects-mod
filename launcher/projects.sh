@@ -6,6 +6,8 @@
 #   projects.sh add    my-project /home/me/code/my-project
 #   projects.sh open   my-project
 #   projects.sh remove my-project
+#   projects.sh remote-list me@other
+#   projects.sh add-remote  me@other my-project
 
 action=${1:-}
 name=${2:-}
@@ -25,6 +27,7 @@ fail() {
 find_tool() { command -v "$1" || echo "$HOME/.local/bin/$1"; }
 hc=$(find_tool hc)
 app=$(find_tool herdr-app)
+. "$here/remote.sh"
 
 unset HC_SOCKET HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE
 
@@ -107,7 +110,49 @@ project_row() {
         state=open
     fi
     jq -cn --arg name "$1" --arg folder "$2" --arg state "$state" --argjson terminals "${live:-0}" \
-        '{name: $name, folder: $folder, state: $state, terminals: $terminals}'
+        --argjson remote "$3" \
+        '{name: $name, folder: $folder, state: $state, terminals: $terminals, remote: $remote}'
+}
+
+# The name a project from another computer gets here: its own, or with a number when that is
+# taken. The file in the app home lets a removed entry come back under the same name.
+free_name() {
+    local target=$1 project=$2 suffix candidate app_home
+    for suffix in '' -2 -3 -4 -5 -6 -7 -8 -9; do
+        candidate="${project:0:$((40 - ${#suffix}))}$suffix"
+        [ "$candidate" != default ] || continue
+        has_project "$candidate" && continue
+        app_home="$HOME/.herdr-app-$candidate"
+        if [ ! -e "$app_home" ] || jq -e --arg target "$target" --arg project "$project" \
+            '.target == $target and .project == $project' "$app_home/remote.json" >/dev/null 2>&1; then
+            echo "$candidate"
+            return
+        fi
+    done
+    return 1
+}
+
+# macOS allows 103 bytes for a socket path, and herdr-core's longest one holds the name
+# twice. The limit depends on how long the home folder's path is.
+check_length() {
+    [ "$(uname -s)" = Darwin ] || return 0
+    local rest="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core//.holder.00000000.sock"
+    local limit=$(((103 - ${#rest}) / 2))
+    [ "${#1}" -le "$limit" ] || fail "On this Mac, use at most $limit characters for the name."
+}
+
+# Ends this computer's connection of a removed remote project. The project over there and
+# its terminals keep running.
+disconnect_remote() {
+    local machine
+    # Without a running core there is no connection to end.
+    core_running "$1" || return 0
+    HC_SESSION="$1" "$hc" machine ls --json 2>/dev/null </dev/null |
+        jq -r --arg target "$2" --arg project "$3" \
+            '.machines[] | select(.target == $target and .session == $project) | .name' |
+        while IFS= read -r machine; do
+            HC_SESSION="$1" "$hc" machine rm "$machine" >/dev/null 2>&1 </dev/null
+        done
 }
 
 valid_name() {
@@ -116,30 +161,25 @@ valid_name() {
 }
 
 case $action in
-    list | add | open | remove) ;;
+    list | add | open | remove | remote-list | add-remote) ;;
     *) fail "Unknown action: $action" ;;
 esac
-if [ "$action" != list ] && ! valid_name "$name"; then
+case $action in add | open | remove) needs_name=1 ;; *) needs_name= ;; esac
+if [ -n "$needs_name" ] && ! valid_name "$name"; then
     fail 'Use 1 to 40 letters, digits, - or _ for the name, starting with a letter or digit.'
 fi
 
 case $action in
     list)
         load_projects
-        jq -c '.[] | [.name, .folder]' <<<"$projects" |
+        jq -c '.[] | [.name, .folder, .remote]' <<<"$projects" |
             while IFS= read -r row; do
-                project_row "$(jq -r '.[0]' <<<"$row")" "$(jq -r '.[1]' <<<"$row")"
+                project_row "$(jq -r '.[0]' <<<"$row")" "$(jq -r '.[1]' <<<"$row")" "$(jq -c '.[2]' <<<"$row")"
             done | jq -cs '{projects: .}'
         ;;
     add)
         [ "$name" != default ] || fail "'$name' is reserved. Choose another name."
-        # macOS allows 103 bytes for a socket path, and herdr-core's longest one holds the
-        # name twice. The limit depends on how long the home folder's path is.
-        if [ "$(uname -s)" = Darwin ]; then
-            rest="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core//.holder.00000000.sock"
-            limit=$(((103 - ${#rest}) / 2))
-            [ "${#name}" -le "$limit" ] || fail "On this Mac, use at most $limit characters for the name."
-        fi
+        check_length "$name"
         case $folder in /*) ;; *) fail 'Give the full path of a folder.' ;; esac
         [ -d "$folder" ] || fail "Folder not found: $folder"
         full=$(cd -- "$folder" && pwd) || fail "Cannot open folder: $folder"
@@ -153,12 +193,51 @@ case $action in
     open)
         load_projects
         has_project "$name" || fail "No project named '$name'."
-        folder=$(jq -r --arg name "$name" 'first(.[] | select(.name == $name)).folder' <<<"$projects")
+        entry=$(jq -c --arg name "$name" 'first(.[] | select(.name == $name))' <<<"$projects")
+        folder=$(jq -r '.folder' <<<"$entry")
+        target=$(jq -r '.remote.target // ""' <<<"$entry")
+        # A remote project's folder is on the other computer.
+        if [ -n "$target" ]; then
+            exec bash "$here/open-project.sh" "$name" "$HOME" "$target" "$(jq -r '.remote.project' <<<"$entry")" "$folder"
+        fi
         exec bash "$here/open-project.sh" "$name" "$folder"
+        ;;
+    remote-list)
+        target=$name
+        found=$(remote_projects "$target") || fail "$found"
+        jq -c '{projects: map({name, folder})}' <<<"$found"
+        ;;
+    add-remote)
+        target=$name
+        project=$folder
+        found=$(remote_projects "$target") || fail "$found"
+        found=$(jq -ce --arg project "$project" 'first(.[] | select(.name == $project))' <<<"$found") ||
+            fail "No project named '$project' on $target."
+        lock
+        load_projects
+        added=$(jq -r --arg target "$target" --arg project "$project" \
+            'first(.[] | select(.remote.target == $target and .remote.project == $project)).name // ""' <<<"$projects")
+        if [ -z "$added" ]; then
+            added=$(free_name "$target" "$project") || fail "Too many projects named '$project'."
+            check_length "$added"
+            remote=$(jq -cn --arg target "$target" --arg project "$project" '{target: $target, project: $project}')
+            mkdir -p "$HOME/.herdr-app-$added" && echo "$remote" >"$HOME/.herdr-app-$added/remote.json" ||
+                fail "Cannot create the app home for '$added'."
+            save_projects "$(jq -c --arg name "$added" --arg folder "$(jq -r '.folder' <<<"$found")" \
+                --argjson remote "$remote" '. + [{name: $name, folder: $folder, remote: $remote}]' <<<"$projects")"
+        fi
+        jq -cn --arg name "$added" '{name: $name}'
         ;;
     remove)
         # Only the list entry goes. The project folder, the app home and running
         # terminals all stay.
+        load_projects
+        has_project "$name" || fail "No project named '$name'."
+        target=$(jq -r --arg name "$name" 'first(.[] | select(.name == $name)).remote.target // ""' <<<"$projects")
+        if [ -n "$target" ]; then
+            disconnect_remote "$name" "$target" \
+                "$(jq -r --arg name "$name" 'first(.[] | select(.name == $name)).remote.project' <<<"$projects")"
+        fi
         lock
         load_projects
         has_project "$name" || fail "No project named '$name'."
