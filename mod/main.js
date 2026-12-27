@@ -1,6 +1,6 @@
 // Projects: each one opens in its own Herdr window, with its own herdr-core session and
 // app home. The list, the state checks and the launching live in scripts
-// (~/.herdr-projects/launcher: PowerShell on Windows, bash on Linux), because exec()
+// (~/.herdr-projects/launcher: PowerShell on Windows, bash on Linux and macOS), because exec()
 // cannot set environment variables.
 
 import { View, div } from "gpui-kit";

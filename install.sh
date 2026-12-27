@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates the Projects mod for the current Linux user. Needs no root.
+# Installs or updates the Projects mod for the current Linux or macOS user. Needs no root.
 # Backs up the Herdr app home first, the first time only.
 set -eu
 
@@ -8,8 +8,11 @@ fail() {
     exit 1
 }
 
-[ "$(uname -s)" = Linux ] || fail 'This script is for Linux. On Windows, run install.ps1.'
-for tool in jq python3 flock setsid; do
+case $(uname -s) in
+    Linux | Darwin) ;;
+    *) fail 'This script is for Linux and macOS. On Windows, run install.ps1.' ;;
+esac
+for tool in jq python3; do
     command -v "$tool" >/dev/null 2>&1 || fail "Install '$tool' first, then run this again."
 done
 
@@ -38,4 +41,6 @@ for part in launcher mod; do
 done
 [ -L "$link" ] || ln -s "$root/mod" "$link"
 
-echo "Installed. In Herdr, press Ctrl+Shift+P and type 'Projects'."
+shortcut=Ctrl+Shift+P
+[ "$(uname -s)" = Darwin ] && shortcut=Cmd+Shift+P
+echo "Installed. In Herdr, press $shortcut and type 'Projects'."

@@ -1,7 +1,8 @@
 # herdr-projects-mod
 
-A "Projects" panel for the [Herdr](https://herdr.dev) desktop app on Windows and Linux. Each
-project opens in its own Herdr window, with its own spaces, tabs, terminals, agents and layout.
+A "Projects" panel for the [Herdr](https://herdr.dev) desktop app on Windows, Linux and macOS.
+Each project opens in its own Herdr window, with its own spaces, tabs, terminals, agents and
+layout.
 
 **This is not a security boundary.** All projects run as the same user and can read
 the same files. It keeps work apart; it does not protect one project from another.
@@ -11,7 +12,7 @@ the same files. It keeps work apart; it does not protect one project from anothe
 ## Install
 
 You need the [Herdr desktop app](https://herdr.dev), installed in its default folder and
-started at least once. macOS is not supported yet.
+started at least once.
 
 ### Windows
 
@@ -31,8 +32,8 @@ It needs no admin rights. The first run copies your Herdr app home to
 
 ### Linux
 
-Tested on Fedora 44 (KDE, Wayland) with herdr-core 0.1.23. You also need `jq`, `python3`,
-`flock` and `setsid`. Run:
+Tested on Fedora 44 (KDE, Wayland) with herdr-core 0.1.23. You also need `jq`, `python3`
+and `setsid`. Run:
 
 ```bash
 git clone https://github.com/JoshuaJeffreyGimmel/herdr-projects-mod
@@ -43,9 +44,16 @@ bash install.sh
 It needs no root. The first run copies your Herdr app home to `~/.herdr-projects/backup`. To
 update, run `git pull`, then `bash install.sh`.
 
+### macOS
+
+Tested on macOS 26 (Apple silicon) with herdr-core 0.1.23. You also need `jq` and `python3`;
+`python3` comes with Apple's Command Line Tools (`xcode-select --install`). Install and
+update as on Linux. macOS limits how long project names can be, depending on your user name
+(21 characters for a six-letter one); the panel tells you the limit.
+
 ## Use
 
-Press `Ctrl+Shift+P` and type "Projects".
+Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS) and type "Projects".
 
 - **Click a project** to open its window, or to focus it if it is already open.
 - **New project** asks for a name and a folder. Names use letters, digits, `-` and `_`.
@@ -63,7 +71,7 @@ file, Herdr no longer adds new default shortcuts to it.
 
 ## Where things are
 
-On Linux, `~` paths are the same, and a project's herdr-core session is in
+On Linux and macOS, `~` paths are the same, and a project's herdr-core session is in
 `~/.local/state/herdr-core/<name>`.
 
 | Windows path | What |
@@ -85,7 +93,7 @@ On Linux, `~` paths are the same, and a project's herdr-core session is in
   $env:HC_SESSION = 'my-project'; hc server stop; Remove-Item Env:HC_SESSION
   ```
 
-  On Linux: `HC_SESSION=my-project hc server stop`
+  On Linux and macOS: `HC_SESSION=my-project hc server stop`
 
 ## Uninstall
 
@@ -93,7 +101,7 @@ On Linux, `~` paths are the same, and a project's herdr-core session is in
 powershell -ExecutionPolicy Bypass -File uninstall.ps1
 ```
 
-On Linux: `bash uninstall.sh`
+On Linux and macOS: `bash uninstall.sh`
 
 This removes the panel and scripts. Your folders, the project list, the backup, and each
 project's app home and session stay.

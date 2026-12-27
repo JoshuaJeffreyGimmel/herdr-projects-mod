@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux version of open-project.ps1. Opens a Herdr app window on its own herdr-core
+# Linux and macOS version of open-project.ps1. Opens a Herdr app window on its own herdr-core
 # session and app home, or does nothing new if that window is already open.
 # Prints one JSON line: { session, home, coreStarted }, or {"error": "..."} and exits 1.
 # coreStarted is false when the core was already running; it then keeps the environment
@@ -30,6 +30,15 @@ app=$(find_tool herdr-app)
 [ -x "$app" ] || fail "Herdr app not found: $app"
 hc=$(find_tool hc)
 [ -x "$hc" ] || fail "herdr-core not found: $hc"
+
+# herdr-core keeps a session's socket in a different place on each system.
+session_socket() {
+    if [ "$(uname -s)" = Darwin ]; then
+        echo "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/$1/$1.sock"
+    else
+        echo "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/herdr-core/$1.sock"
+    fi
+}
 
 default_home="$HOME/.config/herdr-app"
 app_home="$HOME/.herdr-app-$session"
@@ -63,11 +72,11 @@ export HC_SESSION="$session" HERDR_APP_HOME="$app_home"
 
 # A core started by the app does not pass HERDR_APP_HOME to its terminals, so
 # `herdr-app` there would control the default window. `hc server start` uses this
-# environment instead. It must come first: on Linux, `hc server status` starts a stopped
+# environment instead. It must come first: here `hc server status` starts a stopped
 # core. On a running core it changes nothing.
 # Its answer does not say whether it started anything, so look for the socket first.
 core_started=true
-if [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/herdr-core/$session.sock" ]; then core_started=false; fi
+if [ -S "$(session_socket "$session")" ]; then core_started=false; fi
 output=$("$hc" server start --json 2>&1) || fail "Could not start the core for '$session': $output"
 
 # With a window already open on this home, the new process focuses it and exits.
@@ -75,7 +84,14 @@ output=$("$hc" server start --json 2>&1) || fail "Could not start the core for '
 # why cd on its own line: `cd && app &` would leave a shell behind that holds the caller's
 # output open until the window closes.
 cd -- "$folder" || fail "Cannot open folder: $folder"
-setsid nohup "$app" >/dev/null 2>&1 </dev/null &
+if command -v setsid >/dev/null 2>&1; then
+    setsid nohup "$app" >/dev/null 2>&1 </dev/null &
+else
+    # macOS has no setsid; `set -m` gives the window its own process group.
+    set -m
+    nohup "$app" >/dev/null 2>&1 </dev/null &
+    set +m
+fi
 
 # A project without terminals gets a space in its folder.
 # why both checks: a window that just opened lists no spaces until its layout is read.
