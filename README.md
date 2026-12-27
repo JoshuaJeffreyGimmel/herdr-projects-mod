@@ -6,14 +6,24 @@ opens in its own Herdr window, with its own spaces, tabs, terminals, agents and 
 **This is not a security boundary.** All projects run as the same Windows user and can read
 the same files. It keeps work apart; it does not protect one project from another.
 
+![The Projects panel](preview.png)
+
 ## Install
+
+You need Windows and the [Herdr desktop app](https://herdr.dev), installed in its default
+folder and started at least once. Tested with Herdr app 0.1.21 and herdr-core 0.1.23.
+
+1. Download the source code ZIP from the
+   [latest release](https://github.com/JoshuaJeffreyGimmel/herdr-projects-mod/releases/latest)
+   and extract it.
+2. Open PowerShell in the extracted folder and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 It needs no admin rights. The first run copies your Herdr app home to
-`~\.herdr-projects\backup`. Run it again to update.
+`~\.herdr-projects\backup`. To update, do the same with a newer release.
 
 ## Use
 
@@ -62,3 +72,7 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1
 
 This removes the panel and scripts. Your folders, the project list, the backup, and each
 project's app home and session stay.
+
+## License
+
+[MIT](LICENSE)
