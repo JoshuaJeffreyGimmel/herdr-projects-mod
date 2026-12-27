@@ -3,10 +3,9 @@
 Each project opens in its own Herdr window, with its own spaces, tabs, terminals and agents.
 This keeps work apart, but it is not a security boundary.
 
-**Before you start:** the computer you work from needs the new panel, or you will not see
-**From another computer**. The latest GitHub release does not have it yet. On your Windows PC,
-open PowerShell in this repo's folder and run
-`powershell -ExecutionPolicy Bypass -File install.ps1`.
+**Before you start:** to see **From another computer**, the computer you work from needs
+version 0.3.0 or newer of the panel. To install or update it, follow
+[Install](README.md#install) in the README.
 
 ## Open the panel
 
