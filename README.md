@@ -9,6 +9,8 @@ the same files. It keeps work apart; it does not protect one project from anothe
 
 ![The Projects panel](preview.png)
 
+For step-by-step instructions with screenshots, see the [guide](GUIDE.md).
+
 ## Install
 
 You need the [Herdr desktop app](https://herdr.dev), installed in its default folder and
